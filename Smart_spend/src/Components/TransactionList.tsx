@@ -6,11 +6,14 @@ interface TransactionListProps {
   totalTransactionCount: number
   selectedCategory: CategoryFilter
   onSelectCategory: (category: CategoryFilter) => void
+  availableMonths: string[]
+  selectedMonth: string
+  onSelectMonth: (month: string) => void
   searchQuery: string
   onSearchChange: (query: string) => void
-  onEditTransaction: (
+  onUpdateTransaction: (
     id: string,
-    updated: { title: string; amount: number; category: Category },
+    updated: { title: string; amount: number; category: Category; date: string },
   ) => boolean
   onDeleteTransaction: (id: string) => void
   onClearTransactions: () => void
@@ -30,14 +33,34 @@ const amountFormatter = new Intl.NumberFormat('en-GH', {
   maximumFractionDigits: 2,
 })
 
+function formatMonth(month: string): string {
+  const [year, monthNumber] = month.split('-').map(Number)
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(year, monthNumber - 1, 1))
+}
+
+function formatTransactionDate(date: string): string {
+  const [year, month, day] = date.split('-').map(Number)
+  return new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  }).format(new Date(year, month - 1, day))
+}
+
 export default function TransactionList({
   filteredTransactions,
   totalTransactionCount,
   selectedCategory,
   onSelectCategory,
+  availableMonths,
+  selectedMonth,
+  onSelectMonth,
   searchQuery,
   onSearchChange,
-  onEditTransaction,
+  onUpdateTransaction,
   onDeleteTransaction,
   onClearTransactions,
 }: TransactionListProps) {
@@ -45,6 +68,7 @@ export default function TransactionList({
   const [editTitle, setEditTitle] = useState('')
   const [editAmount, setEditAmount] = useState('')
   const [editCategory, setEditCategory] = useState<Category>('Food')
+  const [editDate, setEditDate] = useState('')
   const [editError, setEditError] = useState('')
 
   function beginEditing(transaction: Transaction): void {
@@ -52,6 +76,7 @@ export default function TransactionList({
     setEditTitle(transaction.title)
     setEditAmount(String(transaction.amount))
     setEditCategory(transaction.category)
+    setEditDate(transaction.date)
     setEditError('')
   }
 
@@ -68,10 +93,11 @@ export default function TransactionList({
       return
     }
 
-    const saved = onEditTransaction(id, {
+    const saved = onUpdateTransaction(id, {
       title: editTitle,
       amount,
       category: editCategory,
+      date: editDate,
     })
     if (!saved) {
       setEditError('The transaction could not be updated.')
@@ -122,6 +148,22 @@ export default function TransactionList({
               </button>
             ))}
           </div>
+          <label className="visually-hidden" htmlFor="transaction-month">
+            Filter by month
+          </label>
+          <select
+            className="transaction-month-select"
+            id="transaction-month"
+            value={selectedMonth}
+            onChange={(event) => onSelectMonth(event.currentTarget.value)}
+          >
+            <option value="All">All Months</option>
+            {availableMonths.map((month) => (
+              <option key={month} value={month}>
+                {formatMonth(month)}
+              </option>
+            ))}
+          </select>
           <button
             className="button button-quiet button-small clear-all-button"
             type="button"
@@ -141,6 +183,17 @@ export default function TransactionList({
         <div className="card empty-state">
           <p>No matching transactions found</p>
           <p>Try changing your search or category filter.</p>
+          <button
+            className="button button-quiet button-small reset-filters-button"
+            type="button"
+            onClick={() => {
+              onSelectCategory('All')
+              onSelectMonth('All')
+              onSearchChange('')
+            }}
+          >
+            Reset filters
+          </button>
         </div>
       ) : (
         <ul className="transaction-list">
@@ -187,6 +240,15 @@ export default function TransactionList({
                         ))}
                       </select>
                     </label>
+                    <label>
+                      <span className="visually-hidden">Transaction date</span>
+                      <input
+                        type="date"
+                        required
+                        value={editDate}
+                        onChange={(event) => setEditDate(event.currentTarget.value)}
+                      />
+                    </label>
                   </div>
                   {editError && <p className="form-error" role="alert">{editError}</p>}
                   <div className="inline-edit-actions">
@@ -209,7 +271,7 @@ export default function TransactionList({
                     <p className="transaction-details">
                       <span className="category-pill">{transaction.category}</span>
                       <time dateTime={transaction.date}>
-                        {new Date(transaction.date).toLocaleString()}
+                        {formatTransactionDate(transaction.date)}
                       </time>
                     </p>
                   </div>

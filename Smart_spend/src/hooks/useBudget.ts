@@ -28,12 +28,22 @@ export interface NewTransaction {
   title: string
   amount: number | string
   category: Category
+  date?: string
 }
 
 interface BudgetData {
   budgets: BudgetSlot[]
   activeBudgetId: string
   transactions: Transaction[]
+}
+
+interface StoredTransaction {
+  id: string
+  title: string
+  amount: number
+  category: Category
+  date?: unknown
+  budgetId?: unknown
 }
 
 const BUDGETS_STORAGE_KEY = 'smart-spend-budgets'
@@ -52,6 +62,39 @@ const CATEGORIES: readonly Category[] = [
 
 function isCategory(value: unknown): value is Category {
   return typeof value === 'string' && CATEGORIES.includes(value as Category)
+}
+
+function getLocalDate(date = new Date()): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function isDateOnly(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false
+  }
+
+  const [year, month, day] = value.split('-').map(Number)
+  const date = new Date(year, month - 1, day)
+  return (
+    date.getFullYear() === year &&
+    date.getMonth() === month - 1 &&
+    date.getDate() === day
+  )
+}
+
+function normalizeStoredDate(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    return getLocalDate()
+  }
+  if (isDateOnly(value)) {
+    return value
+  }
+
+  const parsedDate = new Date(value)
+  return Number.isNaN(parsedDate.getTime()) ? getLocalDate() : getLocalDate(parsedDate)
 }
 
 function readStoredValue(key: string): string | null {
@@ -92,9 +135,7 @@ function isBudgetSlot(value: unknown): value is BudgetSlot {
   )
 }
 
-function isTransaction(value: unknown): value is Omit<Transaction, 'budgetId'> & {
-  budgetId?: unknown
-} {
+function isTransaction(value: unknown): value is StoredTransaction {
   if (typeof value !== 'object' || value === null) {
     return false
   }
@@ -109,8 +150,10 @@ function isTransaction(value: unknown): value is Omit<Transaction, 'budgetId'> &
     Number.isFinite(candidate.amount) &&
     candidate.amount > 0 &&
     isCategory(candidate.category) &&
-    typeof candidate.date === 'string' &&
-    !Number.isNaN(Date.parse(candidate.date))
+    (candidate.date === undefined ||
+      candidate.date === null ||
+      candidate.date === '' ||
+      (typeof candidate.date === 'string' && !Number.isNaN(Date.parse(candidate.date))))
   )
 }
 
@@ -157,6 +200,7 @@ function readInitialData(): BudgetData {
   const transactions: Transaction[] = Array.isArray(parsedTransactions)
     ? parsedTransactions.filter(isTransaction).map((transaction) => ({
         ...transaction,
+      date: normalizeStoredDate(transaction.date),
         budgetId:
           typeof transaction.budgetId === 'string' && transaction.budgetId.length > 0
             ? transaction.budgetId
@@ -167,12 +211,42 @@ function readInitialData(): BudgetData {
   return { budgets, activeBudgetId, transactions }
 }
 
-function writeStoredValue(key: string, value: string): void {
+function writeStoredValue(key: string, value: string): boolean {
   try {
     window.localStorage.setItem(key, value)
+    return true
   } catch (error) {
     console.error(`Unable to save ${key} to localStorage.`, error)
+    return false
   }
+}
+
+function isBackupTransaction(
+  value: unknown,
+): value is StoredTransaction & { budgetId: string } {
+  return (
+    isTransaction(value) &&
+    typeof value.budgetId === 'string' &&
+    value.budgetId.length > 0 &&
+    (value.date === undefined ||
+      (typeof value.date === 'string' && isDateOnly(value.date)))
+  )
+}
+
+function escapeCsvField(value: string | number): string {
+  return `"${String(value).replaceAll('"', '""')}"`
+}
+
+function downloadFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
 function createId(): string {
@@ -185,6 +259,7 @@ function createId(): string {
 export function useBudget() {
   const [data, setData] = useState<BudgetData>(readInitialData)
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('All')
+  const [selectedMonthState, setSelectedMonthState] = useState('All')
   const [searchQuery, setSearchQuery] = useState('')
   const { budgets, activeBudgetId, transactions } = data
   const activeBudget =
@@ -199,14 +274,20 @@ export function useBudget() {
   const remaining = activeBudget.limit - totalSpent
   const percentUsed =
     activeBudget.limit > 0 ? (totalSpent / activeBudget.limit) * 100 : 0
+  const availableMonths = Array.from(
+    new Set(slotTransactions.map((transaction) => transaction.date.slice(0, 7))),
+  ).sort((firstMonth, secondMonth) => secondMonth.localeCompare(firstMonth))
+  const selectedMonth = selectedMonthState
   const filteredTransactions = slotTransactions.filter((transaction) => {
     const matchesCategory =
       selectedCategory === 'All' || transaction.category === selectedCategory
+    const matchesMonth =
+      selectedMonth === 'All' || transaction.date.startsWith(selectedMonth)
     const matchesSearch = transaction.title
       .toLocaleLowerCase()
       .includes(searchQuery.trim().toLocaleLowerCase())
 
-    return matchesCategory && matchesSearch
+    return matchesCategory && matchesMonth && matchesSearch
   })
   const categoryTotals = slotTransactions.reduce<Record<Category, number>>(
     (totals, transaction) => {
@@ -241,7 +322,14 @@ export function useBudget() {
 
     setData((currentData) => ({ ...currentData, activeBudgetId: id }))
     setSelectedCategory('All')
+    setSelectedMonthState('All')
     setSearchQuery('')
+  }
+
+  function setSelectedMonth(month: string): void {
+    if (month === 'All' || availableMonths.includes(month)) {
+      setSelectedMonthState(month)
+    }
   }
 
   function createBudgetSlot(name: string, limit: number): boolean {
@@ -261,6 +349,7 @@ export function useBudget() {
       activeBudgetId: budget.id,
     }))
     setSelectedCategory('All')
+    setSelectedMonthState('All')
     setSearchQuery('')
     return true
   }
@@ -298,6 +387,7 @@ export function useBudget() {
     }))
     if (deletingActiveBudget) {
       setSelectedCategory('All')
+      setSelectedMonthState('All')
       setSearchQuery('')
     }
     return true
@@ -320,12 +410,14 @@ export function useBudget() {
   function addTransaction(transaction: NewTransaction): boolean {
     const title = transaction.title.trim()
     const amount = Number(transaction.amount)
+    const date = transaction.date ?? getLocalDate()
 
     if (
       title.length === 0 ||
       !Number.isFinite(amount) ||
       amount <= 0 ||
-      !isCategory(transaction.category)
+      !isCategory(transaction.category) ||
+      !isDateOnly(date)
     ) {
       return false
     }
@@ -339,7 +431,7 @@ export function useBudget() {
           title,
           amount,
           category: transaction.category,
-          date: new Date().toISOString(),
+          date,
           budgetId: activeBudget.id,
         },
       ],
@@ -357,17 +449,24 @@ export function useBudget() {
     }))
   }
 
-  function editTransaction(
+  function updateTransaction(
     id: string,
-    updated: { title: string; amount: number; category: Category },
+    updated: {
+      title: string
+      amount: number
+      category: Category
+      date?: string
+    },
   ): boolean {
     const title = updated.title.trim()
     const amount = Number(updated.amount)
+    const date = updated.date ?? getLocalDate()
     if (
       title.length === 0 ||
       !Number.isFinite(amount) ||
       amount <= 0 ||
-      !isCategory(updated.category)
+      !isCategory(updated.category) ||
+      !isDateOnly(date)
     ) {
       return false
     }
@@ -376,7 +475,7 @@ export function useBudget() {
       ...currentData,
       transactions: currentData.transactions.map((transaction) =>
         transaction.id === id && transaction.budgetId === activeBudget.id
-          ? { ...transaction, title, amount, category: updated.category }
+          ? { ...transaction, title, amount, category: updated.category, date }
           : transaction,
       ),
     }))
@@ -390,6 +489,137 @@ export function useBudget() {
         (transaction) => transaction.budgetId !== activeBudget.id,
       ),
     }))
+    setSelectedMonthState('All')
+  }
+
+  function exportTransactionsCsv(scope: 'active' | 'all'): void {
+    const exportedTransactions =
+      scope === 'active' ? slotTransactions : transactions
+    const rows: (string | number)[][] = [
+      ['Date', 'Slot', 'Title', 'Category', 'Amount (GHS)'],
+      ...exportedTransactions.map((transaction) => [
+        transaction.date,
+        budgets.find((budget) => budget.id === transaction.budgetId)?.name ?? '',
+        transaction.title,
+        transaction.category,
+        transaction.amount,
+      ]),
+    ]
+    const csv = rows
+      .map((row) => row.map(escapeCsvField).join(','))
+      .join('\r\n')
+
+    downloadFile(
+      `smart-spend-${scope}-transactions.csv`,
+      `\uFEFF${csv}`,
+      'text/csv;charset=utf-8',
+    )
+  }
+
+  function exportBackupJson(): void {
+    const backup = {
+      version: 3,
+      exportedAt: new Date().toISOString(),
+      budgets,
+      activeBudgetId,
+      transactions,
+    }
+
+    downloadFile(
+      'smart-spend-backup.json',
+      JSON.stringify(backup, null, 2),
+      'application/json',
+    )
+  }
+
+  function importBackupJson(rawJson: string): { ok: boolean; message: string } {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(rawJson) as unknown
+    } catch {
+      return { ok: false, message: 'The selected file is not valid JSON.' }
+    }
+
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return { ok: false, message: 'The backup must be a JSON object.' }
+    }
+
+    const candidate = parsed as Record<string, unknown>
+    if (!Array.isArray(candidate.budgets) || !Array.isArray(candidate.transactions)) {
+      return {
+        ok: false,
+        message: 'The backup must contain budgets and transactions arrays.',
+      }
+    }
+    if (
+      candidate.budgets.length === 0 ||
+      !candidate.budgets.every(isBudgetSlot) ||
+      !candidate.transactions.every(isBackupTransaction)
+    ) {
+      return {
+        ok: false,
+        message: 'The backup contains invalid budget or transaction data.',
+      }
+    }
+
+    const restoredBudgets = candidate.budgets.map((budget) => ({
+      ...budget,
+      name: budget.name.trim(),
+    }))
+    const budgetIds = new Set(restoredBudgets.map((budget) => budget.id))
+    const transactionIds = new Set<string>()
+    const restoredTransactions: Transaction[] = candidate.transactions.map(
+      (transaction) => ({
+        ...transaction,
+        date: normalizeStoredDate(transaction.date),
+      }),
+    )
+    if (
+      budgetIds.size !== restoredBudgets.length ||
+      restoredTransactions.some((transaction) => {
+        if (
+          !budgetIds.has(transaction.budgetId) ||
+          transactionIds.has(transaction.id)
+        ) {
+          return true
+        }
+        transactionIds.add(transaction.id)
+        return false
+      })
+    ) {
+      return {
+        ok: false,
+        message: 'The backup contains duplicate IDs or transactions for unknown budgets.',
+      }
+    }
+
+    const restoredActiveBudgetId =
+      typeof candidate.activeBudgetId === 'string' &&
+      budgetIds.has(candidate.activeBudgetId)
+        ? candidate.activeBudgetId
+        : restoredBudgets[0].id
+    const restoredData: BudgetData = {
+      budgets: restoredBudgets,
+      activeBudgetId: restoredActiveBudgetId,
+      transactions: restoredTransactions,
+    }
+    const saved =
+      writeStoredValue(BUDGETS_STORAGE_KEY, JSON.stringify(restoredBudgets)) &&
+      writeStoredValue(ACTIVE_BUDGET_STORAGE_KEY, JSON.stringify(restoredActiveBudgetId)) &&
+      writeStoredValue(TRANSACTIONS_STORAGE_KEY, JSON.stringify(restoredTransactions))
+
+    if (!saved) {
+      return {
+        ok: false,
+        message: 'The backup is valid, but could not be saved to local storage.',
+      }
+    }
+
+    setData(restoredData)
+    setSelectedCategory('All')
+    setSelectedMonthState('All')
+    setSearchQuery('')
+    return { ok: true, message: 'Backup restored successfully.' }
   }
 
   return {
@@ -406,15 +636,21 @@ export function useBudget() {
     totalSpent,
     remaining,
     percentUsed,
+    availableMonths,
     selectedCategory,
     setSelectedCategory,
+    selectedMonth,
+    setSelectedMonth,
     searchQuery,
     setSearchQuery,
     filteredTransactions,
     categoryTotals,
     addTransaction,
     deleteTransaction,
-    editTransaction,
+    updateTransaction,
     clearTransactions,
+    exportTransactionsCsv,
+    exportBackupJson,
+    importBackupJson,
   }
 }

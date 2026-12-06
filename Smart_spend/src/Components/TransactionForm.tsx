@@ -13,12 +13,21 @@ const categories: readonly Category[] = [
   'Other',
 ]
 
+function getLocalDate(): string {
+  const date = new Date()
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export default function TransactionForm({
   onAddTransaction,
 }: TransactionFormProps) {
   const [title, setTitle] = useState('')
   const [amount, setAmount] = useState('')
   const [category, setCategory] = useState<Category>('Food')
+  const [date, setDate] = useState(getLocalDate)
   const [errorMessage, setErrorMessage] = useState('')
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
@@ -34,6 +43,7 @@ export default function TransactionForm({
       title,
       amount: numericAmount,
       category,
+      date,
     })
 
     if (!added) {
@@ -44,6 +54,7 @@ export default function TransactionForm({
     setTitle('')
     setAmount('')
     setCategory('Food')
+    setDate(getLocalDate())
     setErrorMessage('')
   }
 
@@ -102,6 +113,18 @@ export default function TransactionForm({
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="form-field">
+          <label htmlFor="transaction-date">Date</label>
+          <input
+            id="transaction-date"
+            name="date"
+            type="date"
+            required
+            value={date}
+            onChange={(event) => setDate(event.currentTarget.value)}
+          />
         </div>
 
         <button className="button button-primary submit-transaction" type="submit">

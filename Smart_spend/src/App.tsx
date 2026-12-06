@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import './App.css'
 import SummaryCards from './Components/SummaryCards'
 import TransactionForm from './Components/TransactionForm'
@@ -19,16 +19,22 @@ export default function App() {
     totalSpent,
     remaining,
     percentUsed,
+    availableMonths,
     selectedCategory,
     setSelectedCategory,
+    selectedMonth,
+    setSelectedMonth,
     searchQuery,
     setSearchQuery,
     filteredTransactions,
     categoryTotals,
     addTransaction,
     deleteTransaction,
-    editTransaction,
+    updateTransaction,
     clearTransactions,
+    exportTransactionsCsv,
+    exportBackupJson,
+    importBackupJson,
   } = useBudget()
   const [showNewBudgetForm, setShowNewBudgetForm] = useState(false)
   const [newBudgetName, setNewBudgetName] = useState('')
@@ -36,6 +42,52 @@ export default function App() {
   const [budgetSlotError, setBudgetSlotError] = useState('')
   const [renaming, setRenaming] = useState(false)
   const [renamedBudget, setRenamedBudget] = useState(activeBudget.name)
+  const [exportStatus, setExportStatus] = useState('')
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null)
+
+  function handleCsvExport(scope: 'active' | 'all'): void {
+    try {
+      exportTransactionsCsv(scope)
+      setExportStatus(
+        scope === 'active'
+          ? 'Current slot CSV downloaded.'
+          : 'All slots CSV downloaded.',
+      )
+    } catch (error) {
+      console.error('Unable to export CSV file.', error)
+      setExportStatus('Unable to export the CSV file.')
+    }
+  }
+
+  function handleJsonExport(): void {
+    try {
+      exportBackupJson()
+      setExportStatus('JSON backup downloaded.')
+    } catch (error) {
+      console.error('Unable to export JSON backup.', error)
+      setExportStatus('Unable to download the JSON backup.')
+    }
+  }
+
+  async function handleBackupFileChange(
+    event: ChangeEvent<HTMLInputElement>,
+  ): Promise<void> {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    if (!file) {
+      return
+    }
+
+    try {
+      const result = importBackupJson(await file.text())
+      setExportStatus(result.message)
+    } catch (error) {
+      console.error('Unable to read backup file.', error)
+      setExportStatus('Unable to read the selected backup file.')
+    } finally {
+      input.value = ''
+    }
+  }
 
   function handleCreateBudget(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault()
@@ -94,33 +146,33 @@ export default function App() {
       </header>
 
       <section className="budget-switcher card" aria-label="Budget slots">
-        <div className="budget-slot-tabs" aria-label="Choose a budget">
-          {budgets.map((budget) => (
+        <div className="budget-switcher-main-row">
+          <div className="budget-slot-tabs" aria-label="Choose a budget">
+            {budgets.map((budget) => (
+              <button
+                className={`budget-slot-tab${activeBudgetId === budget.id ? ' active' : ''}`}
+                type="button"
+                key={budget.id}
+                aria-pressed={activeBudgetId === budget.id}
+                onClick={() => handleActiveBudgetChange(budget.id)}
+              >
+                {budget.name}
+              </button>
+            ))}
             <button
-              className={`budget-slot-tab${activeBudgetId === budget.id ? ' active' : ''}`}
+              className="button button-small new-budget-btn"
               type="button"
-              key={budget.id}
-              aria-pressed={activeBudgetId === budget.id}
-              onClick={() => handleActiveBudgetChange(budget.id)}
+              aria-expanded={showNewBudgetForm}
+              onClick={() => {
+                setShowNewBudgetForm((visible) => !visible)
+                setBudgetSlotError('')
+              }}
             >
-              {budget.name}
+              + New Budget
             </button>
-          ))}
-          <button
-            className="button button-small new-budget-btn"
-            type="button"
-            aria-expanded={showNewBudgetForm}
-            onClick={() => {
-              setShowNewBudgetForm((visible) => !visible)
-              setBudgetSlotError('')
-            }}
-          >
-            + New Budget
-          </button>
-        </div>
+          </div>
 
-        <div className="budget-slot-actions">
-          {!renaming ? (
+          <div className="budget-slot-actions">
             <button
               className="button button-quiet button-small"
               type="button"
@@ -132,72 +184,77 @@ export default function App() {
             >
               Rename
             </button>
-          ) : (
-            <form className="slot-inline-form slot-rename-form" onSubmit={handleRenameBudget}>
-              <label className="visually-hidden" htmlFor="rename-budget-name">
-                New budget name
-              </label>
-              <input
-                id="rename-budget-name"
-                type="text"
-                required
-                value={renamedBudget}
-                onChange={(event) => setRenamedBudget(event.currentTarget.value)}
-              />
-              <button className="button button-primary button-small" type="submit">
-                Save Name
-              </button>
-              <button
-                className="button button-quiet button-small"
-                type="button"
-                onClick={() => {
-                  setRenaming(false)
-                  setBudgetSlotError('')
-                }}
-              >
-                Cancel
-              </button>
-            </form>
-          )}
-          <button
-            className="button button-quiet button-small delete-slot-button"
-            type="button"
-            disabled={budgets.length <= 1}
-            onClick={handleDeleteBudget}
-          >
-            Delete Slot
-          </button>
+            <button
+              className="button button-quiet button-small delete-slot-button"
+              type="button"
+              disabled={budgets.length <= 1}
+              onClick={handleDeleteBudget}
+            >
+              Delete Slot
+            </button>
+          </div>
         </div>
 
-        {showNewBudgetForm && (
-          <form className="slot-inline-form new-budget-form" onSubmit={handleCreateBudget}>
-            <label>
-              <span>Budget name</span>
-              <input
-                type="text"
-                required
-                placeholder="e.g. Travel"
-                value={newBudgetName}
-                onChange={(event) => setNewBudgetName(event.currentTarget.value)}
-              />
-            </label>
-            <label>
-              <span>Limit (GHS)</span>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                required
-                value={newBudgetLimit}
-                onChange={(event) => setNewBudgetLimit(event.currentTarget.value)}
-              />
-            </label>
-            <button className="button button-primary button-small" type="submit">
-              Create Budget
-            </button>
-          </form>
+        {(showNewBudgetForm || renaming) && (
+          <div className="budget-switcher-form-row">
+            {renaming && (
+              <form className="slot-inline-form slot-rename-form" onSubmit={handleRenameBudget}>
+                <label className="visually-hidden" htmlFor="rename-budget-name">
+                  New budget name
+                </label>
+                <input
+                  id="rename-budget-name"
+                  type="text"
+                  required
+                  value={renamedBudget}
+                  onChange={(event) => setRenamedBudget(event.currentTarget.value)}
+                />
+                <button className="button button-primary button-small" type="submit">
+                  Save Name
+                </button>
+                <button
+                  className="button button-quiet button-small"
+                  type="button"
+                  onClick={() => {
+                    setRenaming(false)
+                    setBudgetSlotError('')
+                  }}
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
+            {showNewBudgetForm && (
+              <form className="slot-inline-form new-budget-form" onSubmit={handleCreateBudget}>
+                <label>
+                  <span>Budget name</span>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Travel"
+                    value={newBudgetName}
+                    onChange={(event) => setNewBudgetName(event.currentTarget.value)}
+                  />
+                </label>
+                <label>
+                  <span>Limit (GHS)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    required
+                    value={newBudgetLimit}
+                    onChange={(event) => setNewBudgetLimit(event.currentTarget.value)}
+                  />
+                </label>
+                <button className="button button-primary button-small" type="submit">
+                  Create Budget
+                </button>
+              </form>
+            )}
+            {budgetSlotError && <p className="budget-error" role="alert">{budgetSlotError}</p>}
+          </div>
         )}
-        {budgetSlotError && <p className="budget-error" role="alert">{budgetSlotError}</p>}
       </section>
 
       <SummaryCards
@@ -215,12 +272,62 @@ export default function App() {
         totalTransactionCount={slotTransactions.length}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
+        availableMonths={availableMonths}
+        selectedMonth={selectedMonth}
+        onSelectMonth={setSelectedMonth}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        onEditTransaction={editTransaction}
+        onUpdateTransaction={updateTransaction}
         onDeleteTransaction={deleteTransaction}
         onClearTransactions={clearTransactions}
       />
+      <section className="card backup-section" aria-labelledby="backup-heading">
+        <div className="backup-heading">
+          <div>
+            <h2 id="backup-heading">Data Backup &amp; Export</h2>
+            <p>Download transaction data or restore a JSON backup.</p>
+          </div>
+          <div className="backup-actions">
+            <button
+              className="button button-small backup-button"
+              type="button"
+              onClick={() => handleCsvExport('active')}
+            >
+              Export CSV (Current Slot)
+            </button>
+            <button
+              className="button button-small backup-button"
+              type="button"
+              onClick={() => handleCsvExport('all')}
+            >
+              Export CSV (All Slots)
+            </button>
+            <button
+              className="button button-small backup-button"
+              type="button"
+              onClick={handleJsonExport}
+            >
+              Download JSON Backup
+            </button>
+            <input
+              ref={backupFileInputRef}
+              className="backup-file-input"
+              type="file"
+              accept=".json,application/json"
+              aria-label="Choose a JSON backup file"
+              onChange={handleBackupFileChange}
+            />
+            <button
+              className="button button-small backup-button"
+              type="button"
+              onClick={() => backupFileInputRef.current?.click()}
+            >
+              Restore JSON
+            </button>
+          </div>
+        </div>
+        {exportStatus && <p className="export-status" role="status">{exportStatus}</p>}
+      </section>
     </main>
   )
 }
