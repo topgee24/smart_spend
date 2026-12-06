@@ -1,13 +1,14 @@
 import { useState, type FormEvent } from 'react'
-import type { Category } from '../hooks/useBudget'
+import type { BudgetSlot, Category } from '../hooks/useBudget'
 
 interface SummaryCardsProps {
-  budgetLimit: number
+  activeBudget: BudgetSlot
   totalSpent: number
   remaining: number
+  percentUsed: number
   transactionCount: number
   categoryTotals: Record<Category, number>
-  onUpdateBudget: (budgetLimit: number | string) => boolean
+  onUpdateBudget: (budgetLimit: number) => boolean
 }
 
 const categories: readonly Category[] = [
@@ -24,58 +25,76 @@ const amountFormatter = new Intl.NumberFormat('en-GH', {
 })
 
 export default function SummaryCards({
-  budgetLimit,
+  activeBudget,
   totalSpent,
   remaining,
+  percentUsed,
   transactionCount,
   categoryTotals,
   onUpdateBudget,
 }: SummaryCardsProps) {
-  const [budgetInput, setBudgetInput] = useState(String(budgetLimit))
-  const [budgetError, setBudgetError] = useState('')
+  const [budgetDraft, setBudgetDraft] = useState({
+    budgetId: activeBudget.id,
+    value: String(activeBudget.limit),
+    error: '',
+  })
+  const draftMatchesActiveBudget = budgetDraft.budgetId === activeBudget.id
+  const budgetInput = draftMatchesActiveBudget
+    ? budgetDraft.value
+    : String(activeBudget.limit)
+  const budgetError = draftMatchesActiveBudget ? budgetDraft.error : ''
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault()
-    const updated = onUpdateBudget(budgetInput)
+    const updatedLimit = Number(budgetInput)
+    const updated = onUpdateBudget(updatedLimit)
     if (updated) {
-      setBudgetInput(String(Number(budgetInput)))
-      setBudgetError('')
+      setBudgetDraft({
+        budgetId: activeBudget.id,
+        value: String(updatedLimit),
+        error: '',
+      })
     } else {
-      setBudgetError('Enter a budget greater than zero.')
+      setBudgetDraft({
+        budgetId: activeBudget.id,
+        value: budgetInput,
+        error: 'Enter a budget of zero or more.',
+      })
     }
   }
 
+  const alertLevel = percentUsed >= 100 ? 'exceeded' : percentUsed >= 80 ? 'warning' : 'safe'
+  const progressWidth = Math.min(Math.max(percentUsed, 0), 100)
+
   return (
     <>
-      <header className="app-header">
-        <span className="brand-mark" aria-hidden="true">S</span>
-        <div>
-          <h1>Smart Spend</h1>
-          <p>Personal budget and spending tracker</p>
-        </div>
-      </header>
-
       <section className="summary-section" aria-label="Budget summary">
         <div className="summary-grid">
           <article className="card summary-card">
             <div className="summary-card-heading">
-              <h2>Monthly Budget Cap</h2>
+              <h2>Budget Limit</h2>
             </div>
-            <p className="summary-value">GHS {amountFormatter.format(budgetLimit)}</p>
+            <p className="summary-value">GHS {amountFormatter.format(activeBudget.limit)}</p>
             <form className="cap-form" onSubmit={handleSubmit}>
-              <label htmlFor="budget-limit">Set monthly budget cap in GHS</label>
+              <label htmlFor="budget-limit">Set budget limit in GHS</label>
               <input
                 id="budget-limit"
                 name="budgetLimit"
                 type="number"
-                min="0.01"
+                min="0"
                 step="any"
                 required
                 value={budgetInput}
-                onChange={(event) => setBudgetInput(event.currentTarget.value)}
+                onChange={(event) =>
+                  setBudgetDraft({
+                    budgetId: activeBudget.id,
+                    value: event.currentTarget.value,
+                    error: '',
+                  })
+                }
               />
               <button className="button button-primary button-small" type="submit">
-                Set Cap
+                Set Limit
               </button>
             </form>
             {budgetError && <p className="budget-error" role="alert">{budgetError}</p>}
@@ -93,7 +112,7 @@ export default function SummaryCards({
 
           <article className="card summary-card">
             <div className="summary-card-heading">
-              <h2>Remaining Balance</h2>
+              <h2>Remaining</h2>
               <span className={`status-pill${remaining < 0 ? ' over-budget' : ''}`}>
                 {remaining < 0 ? 'Over Budget' : 'On Track'}
               </span>
@@ -101,8 +120,39 @@ export default function SummaryCards({
             <p className={`summary-value ${remaining < 0 ? 'negative' : 'positive'}`}>
               GHS {amountFormatter.format(remaining)}
             </p>
-            <p className="summary-meta">Available from your monthly cap</p>
+            <p className="summary-meta">Available from {activeBudget.name}</p>
           </article>
+        </div>
+
+        <div className={`budget-progress budget-progress-${alertLevel}`}>
+          <div className="budget-progress-heading">
+            <span>{activeBudget.name} budget used</span>
+            <span>{percentUsed.toFixed(0)}%</span>
+          </div>
+          <div
+            className="budget-progress-track"
+            role="progressbar"
+            aria-label={`${activeBudget.name} budget used`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressWidth}
+          >
+            <span
+              className="budget-progress-value"
+              style={{ width: `${progressWidth}%` }}
+            />
+          </div>
+          {alertLevel === 'warning' && (
+            <p className="threshold-alert threshold-alert-warning" role="status">
+              Heads up: You've used {percentUsed.toFixed(0)}% of your {activeBudget.name} budget.
+            </p>
+          )}
+          {alertLevel === 'exceeded' && (
+            <p className="threshold-alert threshold-alert-exceeded" role="alert">
+              Budget exceeded! You are GHS {amountFormatter.format(Math.abs(remaining))} over your{' '}
+              {activeBudget.name} limit.
+            </p>
+          )}
         </div>
       </section>
 
@@ -110,7 +160,7 @@ export default function SummaryCards({
         <div className="breakdown-heading">
           <div>
             <h2 id="category-breakdown-heading">Spending by Category</h2>
-            <p>Based on all recorded transactions</p>
+            <p>Based on {activeBudget.name} transactions</p>
           </div>
         </div>
         <ul className="category-breakdown-list">
